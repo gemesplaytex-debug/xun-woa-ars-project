@@ -54,6 +54,14 @@ extern "C" VOID WlanOnRxFrame(const UCHAR *Frame, ULONG Len)
         e->Len = (USHORT)Len;
         RtlCopyMemory(e->Data, Frame, Len);
         e->Data[1] &= ~0x40;                      /* decrypted by the hardware: clear Protected */
+        /* If AP sends a 26-byte QoS Data frame (fc=0x88), WCN3990 hardware aligns LLC/SNAP to
+         * 4 bytes by inserting 2 zero pad bytes at [26..27]. Strip them if LLC/SNAP sits at +28. */
+        if ((e->Data[0] & 0x8C) == 0x88 && e->Len >= 36 &&
+            !(e->Data[26] == 0xAA && e->Data[27] == 0xAA) &&
+            e->Data[28] == 0xAA && e->Data[29] == 0xAA) {
+            RtlMoveMemory(e->Data + 26, e->Data + 28, e->Len - 28);
+            e->Len -= 2;
+        }
         s_RxTail++;
         queued = TRUE;
     } else {
@@ -91,7 +99,7 @@ static void EvtRxAdvance(NETPACKETQUEUE Queue)
         NET_PACKET *pk = NetRingGetPacketAtIndex(pr, pr->NextIndex);
         RtlZeroMemory(&pk->Layout, sizeof(pk->Layout));
         pk->Layout.Layer2Type = NetPacketLayer2TypeIeee80211;
-        pk->Layout.Layer2HeaderLength = 24;
+        pk->Layout.Layer2HeaderLength = (e->Data[0] & 0x80) ? 26 : 24;
         pk->FragmentIndex = fi;
         pk->FragmentCount = 1;
         pk->Ignore = 0;
