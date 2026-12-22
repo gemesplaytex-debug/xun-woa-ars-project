@@ -82,6 +82,28 @@ void OnConnect(WIFIREQUEST Request, const WDI_MESSAGE_HEADER *Hdr, const UCHAR *
     s_Req.Akm = (s_Auth == WDI_AUTH_ALGO_RSNA_PSK) ? 2 : 1;
     s_Req.BodyLen = min(body.ElementCount, (ULONG)sizeof(s_Req.Body));
     RtlCopyMemory(s_Req.Body, body.pElements, s_Req.BodyLen);
+
+    /* Match s_Mcast to the AP's actual RSN IE group cipher (e.g. TKIP=2 on WPA/WPA2 mixed APs).
+     * Reporting CCMP when the AP uses TKIP GTK causes Windows to reject EAPOL M3. */
+    if (s_Req.Rsn && s_Req.BodyLen > 14) {
+        for (ULONG o = 12; o + 2 <= s_Req.BodyLen && o + 2 + s_Req.Body[o + 1] <= s_Req.BodyLen; o += 2 + s_Req.Body[o + 1]) {
+            if (s_Req.Body[o] == 48 && s_Req.Body[o + 1] >= 6) {
+                UCHAR grp = s_Req.Body[o + 2 + 2 + 3];
+                WDI_CIPHER_ALGORITHM want = (grp == 2) ? WDI_CIPHER_ALGO_TKIP :
+                                            (grp == 4) ? WDI_CIPHER_ALGO_CCMP : s_Mcast;
+                for (ULONG mi = 0; mi < cp.MulticastCipherAlgorithms.ElementCount; mi++) {
+                    if (cp.MulticastCipherAlgorithms.pElements[mi] == want) {
+                        s_Mcast = want;
+                        break;
+                    }
+                }
+                WLOG("TASK_CONNECT: AP RSN len=%u group_suite=%u -> selected mcast=%u\r\n",
+                     (ULONG)s_Req.Body[o + 1], (ULONG)grp, (ULONG)s_Mcast);
+                break;
+            }
+        }
+    }
+
     if (cp.Optional.AssociationRequestVendorIE_IsPresent) {
         AppendIe(cp.AssociationRequestVendorIE);
     }
