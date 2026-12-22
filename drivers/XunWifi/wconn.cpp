@@ -285,10 +285,26 @@ void OnAddKeys(WIFIREQUEST Request, const UCHAR *Tlv, ULONG TlvLen)
         BOOLEAN group = k.CipherKeyTypeInfo.KeyType == WDI_CIPHER_KEY_TYPE_GROUP_KEY;
         ULONG idx = k.Optional.CipherKeyID_IsPresent ? k.CipherKeyID.CipherKeyID : 0;
 
-        WLOG("SET_ADD_CIPHER_KEYS: %s key id %u cipher %u, ccmp %u bytes\r\n", group ? "group" : "pairwise", idx,
-             (ULONG)k.CipherKeyTypeInfo.CipherAlgorithm, k.Optional.CCMPKey_IsPresent ? k.CCMPKey.ElementCount : 0);
+        WLOG("SET_ADD_CIPHER_KEYS: %s key id %u cipher %u, ccmp %u B, tkip %u+%u B\r\n", group ? "group" : "pairwise", idx,
+             (ULONG)k.CipherKeyTypeInfo.CipherAlgorithm,
+             k.Optional.CCMPKey_IsPresent ? k.CCMPKey.ElementCount : 0,
+             k.Optional.TKIPInfo_IsPresent ? k.TKIPInfo.TKIPKey.ElementCount : 0,
+             k.Optional.TKIPInfo_IsPresent ? k.TKIPInfo.TKIPMIC.ElementCount : 0);
         if (k.CipherKeyTypeInfo.CipherAlgorithm == WDI_CIPHER_ALGO_CCMP && k.Optional.CCMPKey_IsPresent) {
             WlanInstallKey(group, idx, 4, k.CCMPKey.pElements, k.CCMPKey.ElementCount);
+        } else if (k.CipherKeyTypeInfo.CipherAlgorithm == WDI_CIPHER_ALGO_TKIP && k.Optional.TKIPInfo_IsPresent) {
+            UCHAR tkip[32];
+            ULONG tlen = min(k.TKIPInfo.TKIPKey.ElementCount, 16UL);
+            ULONG mlen = min(k.TKIPInfo.TKIPMIC.ElementCount, 16UL);
+            RtlZeroMemory(tkip, sizeof(tkip));
+            if (tlen > 0 && k.TKIPInfo.TKIPKey.pElements != nullptr) {
+                RtlCopyMemory(tkip, k.TKIPInfo.TKIPKey.pElements, tlen);
+            }
+            if (mlen > 0 && k.TKIPInfo.TKIPMIC.pElements != nullptr) {
+                RtlCopyMemory(tkip + 16, k.TKIPInfo.TKIPMIC.pElements, mlen);
+            }
+            WlanInstallKey(group, idx, 2, tkip, (tlen == 16 && mlen == 16) ? 32 : tlen);
+            RtlSecureZeroMemory(tkip, sizeof(tkip));
         }
     }
     CleanupParsedWdiSetAddCipherKeys(&params);
