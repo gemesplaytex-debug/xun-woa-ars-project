@@ -208,6 +208,7 @@ VOID HttStart(VOID)
  * by HTT TX_COMPL_IND. Frames from Windows queue up here (any thread), the modem thread sends.
  */
 #define TX_SLOTS       64
+#define TXQ_SLOTS      256
 #define TX_SLOT_SIZE   2048
 #define H2T_TX_FRM     1
 #define TXF0_MAC_HDR   0x01
@@ -237,8 +238,8 @@ BOOLEAN WlanTxQueue(CONST UCHAR *Frame, ULONG Len)
     return FALSE;
   }
   KeAcquireSpinLock (&mTxqLock, &irql);
-  if (mTxqTail - mTxqHead < TX_SLOTS) {
-    TXQ_ENT *e = &mTxq[mTxqTail % TX_SLOTS];
+  if (mTxqTail - mTxqHead < TXQ_SLOTS) {
+    TXQ_ENT *e = &mTxq[mTxqTail % TXQ_SLOTS];
     e->Len = (UINT16)Len;
     CopyMem (e->Data, Frame, Len);
     mTxqTail++;
@@ -303,33 +304,33 @@ STATIC BOOLEAN TxOne(CONST UINT8 *F, UINT32 Len)
   return TRUE;
 }
 
-VOID HttTxPoll(VOID)
+BOOLEAN HttTxPoll(VOID)
 {
   KIRQL irql;
   UINT32 n;
 
   if (mTxq == NULL) {                             /* first call: the queue */
     KeInitializeSpinLock (&mTxqLock);
-    mTxq = AllocateZeroPool (TX_SLOTS * sizeof (TXQ_ENT));
+    mTxq = AllocateZeroPool (TXQ_SLOTS * sizeof (TXQ_ENT));
     if (mTxq == NULL) {
-      return;
+      return FALSE;
     }
   }
   if (mTxPool == NULL) {
     mTxPool = PhysAlloc (TX_SLOTS * TX_SLOT_SIZE, &mTxPoolPa);
-    return;
+    return FALSE;
   }
   if (!AssocIsUp ()) {                            /* not associated: nothing may go out */
     KeAcquireSpinLock (&mTxqLock, &irql);
     mTxDrop += mTxqTail - mTxqHead;
     mTxqHead = mTxqTail;
     KeReleaseSpinLock (&mTxqLock, irql);
-    return;
+    return FALSE;
   }
-  for (n = 0; n < 8 && mState == 2 && mBank != NULL; n++) {
+  for (n = 0; n < 32 && mState == 2 && mBank != NULL; n++) {
     TXQ_ENT *e;
     KeAcquireSpinLock (&mTxqLock, &irql);
-    e = mTxqHead != mTxqTail ? &mTxq[mTxqHead % TX_SLOTS] : NULL;
+    e = mTxqHead != mTxqTail ? &mTxq[mTxqHead % TXQ_SLOTS] : NULL;
     KeReleaseSpinLock (&mTxqLock, irql);
     if (e == NULL || !TxOne (e->Data, e->Len)) {
       break;
@@ -338,6 +339,7 @@ VOID HttTxPoll(VOID)
     mTxqHead++;
     KeReleaseSpinLock (&mTxqLock, irql);
   }
+  return n > 0;
 }
 
 /* HTT TX_COMPL_IND: {type, flags (status in [2:0]), num_msdus, flags2, u16 msdu ids[]} */

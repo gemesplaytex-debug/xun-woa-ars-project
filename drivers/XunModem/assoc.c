@@ -323,7 +323,7 @@ STATIC UINT32 BuildAssocReq(UINT8 *F, UINT32 Max)
   p = b;
   *p++ = (UINT8)cap;
   *p++ = (UINT8)(cap >> 8);
-  *p++ = 10;                                         /* listen interval */
+  *p++ = 1;                                          /* listen interval (matches SendPeerAssoc) */
   *p++ = 0;
   *p++ = 0;                                          /* SSID */
   *p++ = (UINT8)mReq.SsidLen;
@@ -466,6 +466,7 @@ STATIC VOID OnUp(VOID)
   }
   SendPeerAssoc (mReq.Bssid, mAid, cap, rates, n, flags, mReq.Freq < 4000 ? MODE_11G : MODE_11A);
   SendVdevUp (mAid, mReq.Bssid);
+  SendPsOff ();
   if (!mReq.Rsn) {
     SendPeerParam (mReq.Bssid, PEER_PARAM_AUTHORIZE, 1);
   }

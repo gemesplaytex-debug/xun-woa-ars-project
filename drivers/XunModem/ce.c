@@ -290,7 +290,7 @@ BOOLEAN CePoll(VOID)
     if (!HostRxPipe (c)) {
       continue;
     }
-    for (k = 0; k < 16; k++) {
+    for (k = 0; k < 32; k++) {
       UINT32 slot = s->DstSw;
       n = s->Dst[slot].Nbytes;
       if (n == 0) {

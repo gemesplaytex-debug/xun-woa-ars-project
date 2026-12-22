@@ -15,7 +15,7 @@
  * frames pass through unchanged: Tx -> WlanTxQueue (HTT TX on the modem thread), HTT RX in-order
  * -> WlanOnRxFrame -> a small ring here -> the Rx queue (system-managed buffers).
  */
-#define RXQ_N   64
+#define RXQ_N   256
 #define FRAME_MAX 2048
 
 typedef struct { USHORT Len; UCHAR Data[FRAME_MAX]; } RXQ_ENT;
@@ -43,7 +43,7 @@ static void LogFrame(const char *Dir, const UCHAR *F, ULONG Len, ULONG N)
 extern "C" VOID WlanOnRxFrame(const UCHAR *Frame, ULONG Len)
 {
     KIRQL irql;
-    BOOLEAN queued = FALSE;
+    BOOLEAN queued = FALSE, notify = FALSE;
 
     if (s_Rxq == nullptr || Len < 24 || Len > FRAME_MAX) {
         return;
@@ -64,11 +64,12 @@ extern "C" VOID WlanOnRxFrame(const UCHAR *Frame, ULONG Len)
         }
         s_RxTail++;
         queued = TRUE;
+        notify = (s_Rx.Notify != 0);
     } else {
         s_RxDrop++;
     }
     KeReleaseSpinLock(&s_RxLock, irql);
-    if (queued && s_Rx.Queue != nullptr && s_Rx.Notify) {
+    if (queued && notify && s_Rx.Queue != nullptr) {
         NetRxQueueNotifyMoreReceivedPacketsAvailable(s_Rx.Queue);
     }
 }
@@ -116,9 +117,15 @@ static void EvtRxAdvance(NETPACKETQUEUE Queue)
 
 static void EvtRxSetNotificationEnabled(NETPACKETQUEUE Queue, BOOLEAN Enabled)
 {
+    KIRQL irql;
+    BOOLEAN hasData;
+
     UNREFERENCED_PARAMETER(Queue);
-    InterlockedExchange(&s_Rx.Notify, Enabled ? 1 : 0);
-    if (Enabled && s_RxHead != s_RxTail) {
+    KeAcquireSpinLock(&s_RxLock, &irql);
+    s_Rx.Notify = Enabled ? 1 : 0;
+    hasData = (s_RxHead != s_RxTail);
+    KeReleaseSpinLock(&s_RxLock, irql);
+    if (Enabled && hasData && s_Rx.Queue != nullptr) {
         NetRxQueueNotifyMoreReceivedPacketsAvailable(s_Rx.Queue);
     }
 }

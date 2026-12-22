@@ -688,7 +688,9 @@ VOID GlinkQrtrSpike(UINTN Seconds, EFI_FILE_PROTOCOL *Root)
     Smp2pIpaPoll ();                            /* modem IPA power query over SMP2P */
 #ifdef XUN_WIFICX
     AssocPoll ();                               /* XunWifi: station association */
-    HttTxPoll ();                               /* XunWifi: data frames from Windows */
+    if (HttTxPoll ()) {                         /* XunWifi: data frames from Windows */
+      busy = TRUE;
+    }
 #endif
     busy = busy || mRxMsgs != rx0 || mTxMsgs != tx0;
     ModemIdle (busy);

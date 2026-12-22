@@ -122,5 +122,5 @@ VOID           AssocPoll(VOID);
 BOOLEAN        AssocIsUp(VOID);
 CONST UINT8   *AssocBssid(VOID);
 BOOLEAN        AssocPtkInstalled(VOID);                       /* pairwise key is in the firmware */
-VOID           HttTxPoll(VOID);                               /* htt.c: drain the data TX queue */
+BOOLEAN        HttTxPoll(VOID);                               /* htt.c: drain the data TX queue */
 VOID           WlfwSetStep(CONST CHAR8 *S);
