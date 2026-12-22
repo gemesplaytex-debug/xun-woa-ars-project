@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-2022
@@ -45,9 +48,12 @@ jobs:
 
           if ($devcon) { Copy-Item $devcon.FullName $out }
           Copy-Item "tools\deploy\install-wifi.cmd", "tools\deploy\copy-log-wifi.cmd" $out -ErrorAction SilentlyContinue
-          Get-ChildItem $out | Select-Object Name, Length | Format-Table -AutoSize
+          Compress-Archive -Path "$out\*" -DestinationPath "out\XunWifi-arm64.zip" -Force
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: XunWifi-arm64
-          path: out/XunWifi
+      - name: Publish Release Asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          gh release delete xunwifi-fix --yes 2>$null
+          gh release create xunwifi-fix "out\XunWifi-arm64.zip" --title "XunWifi TKIP + Log Fix" --notes "ARM64 signed XunWifi with TKIP key install and C:\XunWifi.log enabled" --target main
