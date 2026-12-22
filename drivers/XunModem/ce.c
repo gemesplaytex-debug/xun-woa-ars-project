@@ -40,7 +40,7 @@
 
 #define ATTR_DIS_INTR  0x08
 #define RX_BUF_SIZE    2048
-#define RX_POST        32                         /* buffers kept posted per dest ring (<= ring) */
+#define RX_POST_MAX    128                        /* power-of-2 buffers posted per dest ring (<= DstN/2) */
 
 typedef struct { UINT64 Addr; UINT16 Nbytes, Flags; UINT32 Toeplitz; } CE_DESC;   /* ce_desc_64, 16 B */
 
@@ -96,9 +96,10 @@ STATIC BOOLEAN HostTxPipe(UINT32 C)
 }
 
 /* TX buffers: at most TX_SLOTS_MAX in flight per pipe, each src_sz_max bytes (CE4: 256) */
-#define TX_SLOTS_MAX   64
+#define TX_SLOTS_MAX   256
 #define TxSlots(c)     MIN (mCe[c].SrcN, TX_SLOTS_MAX)
 #define TxSz(c)        ((UINT32)mAttr[c].SrcMax)
+#define RxPostN(c)     MIN (mCe[c].DstN >> 1, RX_POST_MAX)
 
 STATIC UINT32 Pow2(UINT32 N)
 {
@@ -165,9 +166,9 @@ STATIC VOID InitDst(UINT32 C)
 STATIC VOID PostOne(UINT32 C)
 {
   CE_STATE *s = &mCe[C];
-  UINT32 slot = s->DstWr;
+  UINT32 slot = s->DstWr, np = RxPostN (C);
 
-  s->Dst[slot].Addr   = s->RxPa + (UINT64)(slot % RX_POST) * RX_BUF_SIZE;
+  s->Dst[slot].Addr   = s->RxPa + (UINT64)(slot % np) * RX_BUF_SIZE;
   s->Dst[slot].Nbytes = 0;
   s->DstWr = (slot + 1) & (s->DstN - 1);
 }
@@ -185,7 +186,7 @@ STATIC BOOLEAN CeAlloc(VOID)
     mCe[c].DstN = mAttr[c].DstN ? Pow2 (mAttr[c].DstN) : 0;
     off += ALIGN_VALUE (mCe[c].SrcN * sizeof (CE_DESC), SIZE_4KB);
     off += ALIGN_VALUE (mCe[c].DstN * sizeof (CE_DESC), SIZE_4KB);
-    off += HostRxPipe (c) ? RX_POST * RX_BUF_SIZE : 0;
+    off += HostRxPipe (c) ? RxPostN (c) * RX_BUF_SIZE : 0;
     off += HostTxPipe (c) ? TxSlots (c) * TxSz (c) : 0;
   }
   size = off;
@@ -212,7 +213,7 @@ STATIC BOOLEAN CeAlloc(VOID)
     if (HostRxPipe (c)) {
       s->RxBuf = va + off;
       s->RxPa = pa + off;
-      off += RX_POST * RX_BUF_SIZE;
+      off += RxPostN (c) * RX_BUF_SIZE;
     }
     if (HostTxPipe (c)) {
       s->TxBuf = va + off;
@@ -262,7 +263,7 @@ BOOLEAN CeStart(VOID)
     if (!HostRxPipe (c)) {
       continue;
     }
-    for (i = 0; i < RX_POST; i++) {
+    for (i = 0; i < RxPostN (c); i++) {
       PostOne (c);
     }
     DmaBarrier ();
@@ -290,7 +291,8 @@ BOOLEAN CePoll(VOID)
     if (!HostRxPipe (c)) {
       continue;
     }
-    for (k = 0; k < 32; k++) {
+    UINT32 np = RxPostN (c);
+    for (k = 0; k < 128; k++) {
       UINT32 slot = s->DstSw;
       n = s->Dst[slot].Nbytes;
       if (n == 0) {
@@ -300,8 +302,8 @@ BOOLEAN CePoll(VOID)
       s->Dst[slot].Nbytes = 0;
       s->DstSw = (slot + 1) & (s->DstN - 1);
       s->Rx++;
-      HtcRx (c, s->RxBuf + (slot % RX_POST) * RX_BUF_SIZE, n);
-      PostOne (c);                              /* same buffer, RX_POST slots ahead */
+      HtcRx (c, s->RxBuf + (slot % np) * RX_BUF_SIZE, n);
+      PostOne (c);                              /* same buffer, np slots ahead */
       DmaBarrier ();
       CeWr (c, DR_WR_IDX, s->DstWr);
       any = TRUE;

@@ -303,6 +303,17 @@ STATIC UINT32 ApRates(UINT8 *Out)
       Out[n++] = ie[2 + i];
     }
   }
+  if (n == 0) {
+    STATIC CONST UINT8 def24[] = { 0x82, 0x84, 0x8B, 0x96, 0x0C, 0x12, 0x18, 0x24, 0x30, 0x48, 0x60, 0x6C };
+    STATIC CONST UINT8 def5[]  = { 0x8C, 0x12, 0x98, 0x24, 0xB0, 0x48, 0x60, 0x6C };
+    if (mReq.Freq < 4000) {
+      CopyMem (Out, def24, sizeof (def24));
+      n = sizeof (def24);
+    } else {
+      CopyMem (Out, def5, sizeof (def5));
+      n = sizeof (def5);
+    }
+  }
   return n;
 }
 
@@ -374,6 +385,7 @@ STATIC INT32           mStartStatus;
 
 STATIC VOID Teardown(VOID)
 {
+  HttTxFlush ();
   if (mState >= A_START) {
     if (mState == A_UP) {
       SendVdevSimple (CMD_VDEV_DOWN, TAG_VDEV_DOWN);
@@ -616,12 +628,14 @@ VOID WlanConnectRequest(CONST WLAN_CONNECT *Req)
   CopyMem (&mPending, Req, sizeof (mPending));
   mReqNew = TRUE;
   KeReleaseSpinLock (&mLock, irql);
+  ModemWake ();
 }
 
 VOID WlanDisconnectRequest(USHORT Reason)
 {
   mDiscReason = Reason;
   mDiscReq = TRUE;
+  ModemWake ();
 }
 
 BOOLEAN WlanIsConnecting(VOID)
@@ -728,4 +742,5 @@ VOID WlanInstallKey(BOOLEAN Group, ULONG KeyIdx, ULONG Cipher, const UCHAR *Key,
     mKeysNew = TRUE;
   }
   KeReleaseSpinLock (&mLock, irql);
+  ModemWake ();
 }

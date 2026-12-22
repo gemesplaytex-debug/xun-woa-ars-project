@@ -362,6 +362,7 @@ VOID ScanMgmtRx(CONST UINT8 *Tlvs, UINT32 Len)
 VOID WlanScanRequest(VOID)
 {
   mScanReq = TRUE;
+  ModemWake ();
 }
 #endif
 

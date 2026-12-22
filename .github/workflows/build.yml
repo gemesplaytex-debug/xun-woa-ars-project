@@ -47,7 +47,7 @@ jobs:
           if ($LASTEXITCODE) { throw "signtool failed" }
 
           if ($devcon) { Copy-Item $devcon.FullName $out }
-          Copy-Item "tools\deploy\install-wifi.cmd", "tools\deploy\copy-log-wifi.cmd" $out -ErrorAction SilentlyContinue
+          Copy-Item "tools\deploy\install-wifi.cmd", "tools\deploy\copy-log-wifi.cmd", "tools\deploy\fix-mtu-dns.cmd" $out -ErrorAction SilentlyContinue
           Compress-Archive -Path "$out\*" -DestinationPath "out\XunWifi-arm64.zip" -Force
 
       - name: Publish Release Asset

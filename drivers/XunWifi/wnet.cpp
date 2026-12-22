@@ -15,7 +15,7 @@
  * frames pass through unchanged: Tx -> WlanTxQueue (HTT TX on the modem thread), HTT RX in-order
  * -> WlanOnRxFrame -> a small ring here -> the Rx queue (system-managed buffers).
  */
-#define RXQ_N   256
+#define RXQ_N   512
 #define FRAME_MAX 2048
 
 typedef struct { USHORT Len; UCHAR Data[FRAME_MAX]; } RXQ_ENT;
@@ -45,7 +45,8 @@ extern "C" VOID WlanOnRxFrame(const UCHAR *Frame, ULONG Len)
     KIRQL irql;
     BOOLEAN queued = FALSE, notify = FALSE;
 
-    if (s_Rxq == nullptr || Len < 24 || Len > FRAME_MAX) {
+    /* Accept only 802.11 Data frames carrying payload (type=Data 0x08, Null-bit 0x40 == 0, >= 32 B) */
+    if (s_Rxq == nullptr || Len < 32 || Len > FRAME_MAX || (Frame[0] & 0x4C) != 0x08) {
         return;
     }
     KeAcquireSpinLock(&s_RxLock, &irql);
@@ -151,6 +152,7 @@ static void EvtTxAdvance(NETPACKETQUEUE Queue)
     static UCHAR frame[FRAME_MAX];                /* one Advance at a time per queue */
     NET_RING *pr = NetRingCollectionGetPacketRing(s_Tx.Rings);
     NET_RING *fr = NetRingCollectionGetFragmentRing(s_Tx.Rings);
+    BOOLEAN queuedAny = FALSE;
 
     UNREFERENCED_PARAMETER(Queue);
     while (pr->NextIndex != pr->EndIndex) {
@@ -170,7 +172,9 @@ static void EvtTxAdvance(NETPACKETQUEUE Queue)
             }
             if (len != 0) {
                 LogFrame("tx", frame, len, ++s_TxUp);
-                WlanTxQueue(frame, len);
+                if (WlanTxQueue(frame, len)) {
+                    queuedAny = TRUE;
+                }
             }
         }
         if (pk->FragmentCount != 0) {
@@ -180,6 +184,9 @@ static void EvtTxAdvance(NETPACKETQUEUE Queue)
     }
     pr->BeginIndex = pr->NextIndex;
     fr->BeginIndex = fr->NextIndex;
+    if (queuedAny) {
+        ModemWake();
+    }
 }
 
 static void EvtTxSetNotificationEnabled(NETPACKETQUEUE Queue, BOOLEAN Enabled)

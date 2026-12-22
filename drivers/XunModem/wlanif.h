@@ -60,6 +60,7 @@ VOID WlanDisconnectRequest(USHORT Reason);
 /* Queue one native 802.11 data frame from Windows for transmission (copied; HTT TX on the modem
    thread). FALSE when the queue is full or the frame too big (the frame is dropped). */
 BOOLEAN WlanTxQueue(_In_reads_bytes_(Len) const UCHAR *Frame, ULONG Len);
+VOID ModemWake(VOID);
 
 /* TRUE while an association is being set up (scans must wait). */
 BOOLEAN WlanIsConnecting(VOID);

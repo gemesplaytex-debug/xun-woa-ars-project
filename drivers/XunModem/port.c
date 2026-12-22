@@ -52,7 +52,7 @@ VOID FreePages(VOID *P, UINTN Pages)
  * Buffers TrustZone / the modem read by physical address: contiguous, below 4 GiB,
  * write-combined (= Normal non-cacheable on ARM64: no cache maintenance, unaligned access ok).
  */
-#define PHYS_MAX 16
+#define PHYS_MAX 32
 STATIC struct { UINT8 *Va; UINT64 Pa; UINTN Size; } mPhys[PHYS_MAX];
 
 VOID *PhysAlloc(UINTN Size, UINT64 *Pa)
@@ -124,8 +124,23 @@ VOID UnmapPhys(VOID *Va, UINTN Size)
   }
 }
 
+STATIC KEVENT  mWakeEvent;
+STATIC BOOLEAN mWakeInit;
+STATIC UINTN   mHotUntilMs;
+
+VOID ModemWake(VOID)
+{
+  if (mWakeInit) {
+    KeSetEvent (&mWakeEvent, IO_NETWORK_INCREMENT, FALSE);
+  }
+}
+
 EFI_STATUS ModemMapInit(VOID)
 {
+  if (!mWakeInit) {
+    KeInitializeEvent (&mWakeEvent, SynchronizationEvent, FALSE);
+    mWakeInit = TRUE;
+  }
   if (gSmemVa == 0) {
     gSmemVa = (UINTN)MapPhys (SMEM_PA, SMEM_SIZE, TRUE);
   }
@@ -214,18 +229,37 @@ STATIC EFI_STATUS BsCrc32(VOID *Data, UINTN Size, UINT32 *Crc)
 STATIC XUN_BS mBs = { BsStall, BsCrc32 };
 XUN_BS *gBS = &mBs;
 
-/* Polling loop pacing: the modem has no interrupt to us, so poll every ~1 ms when idle. */
+/* Polling loop pacing: wake immediately on TX/control via mWakeEvent; 0.5 ms poll during active traffic. */
 VOID ModemIdle(BOOLEAN Busy)
 {
   STATIC UINTN busyRun;
   LARGE_INTEGER t;
+  UINTN now = ModemMs ();
 
-  if (Busy && busyRun++ < 200) {
-    KeStallExecutionProcessor (20);
-    return;
+  if (Busy) {
+    mHotUntilMs = now + 60;
+    if (busyRun++ < 400) {
+      KeStallExecutionProcessor (10);
+      return;
+    }
   }
   busyRun = 0;
   LogFlush ();
-  t.QuadPart = -10000;                           /* 1 ms (ExSetTimerResolution in driver.c) */
-  KeDelayExecutionThread (KernelMode, FALSE, &t);
+  if (now < mHotUntilMs) {
+    t.QuadPart = -5000;                          /* 0.5 ms during active RX/TX bursts */
+#ifdef XUN_WIFICX
+  } else if (AssocIsUp ()) {
+    t.QuadPart = -10000;                         /* 1.0 ms when associated & idle */
+  } else {
+    t.QuadPart = -30000;                         /* 3.0 ms when disconnected */
+#else
+  } else {
+    t.QuadPart = -10000;
+#endif
+  }
+  if (mWakeInit) {
+    KeWaitForSingleObject (&mWakeEvent, Executive, KernelMode, FALSE, &t);
+  } else {
+    KeDelayExecutionThread (KernelMode, FALSE, &t);
+  }
 }

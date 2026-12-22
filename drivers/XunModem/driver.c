@@ -54,7 +54,7 @@ static VOID ModemThread(PVOID Context)
         PsTerminateSystemThread(STATUS_SUCCESS);
     }
     LogPrint("armed: booting the modem\r\n");
-    ExSetTimerResolution(10000, TRUE);                 /* 1 ms sleeps in the polling loop */
+    ExSetTimerResolution(5000, TRUE);                  /* 0.5 ms high-res polling timer */
     s = ModemPasTest();
     ModemOut("  ModemPasTest: %r%a\r\n", s, gModemStop ? " (driver stop)" : "");
     LogSetLazy(FALSE);

@@ -119,7 +119,7 @@ static VOID ModemThread(PVOID Context)
         PsTerminateSystemThread(STATUS_SUCCESS);
     }
     WLOG("booting the modem\r\n");
-    ExSetTimerResolution(10000, TRUE);
+    ExSetTimerResolution(5000, TRUE);
     s = ModemPasTest();                                /* returns only on gModemStop or a failure */
     WLOG("ModemPasTest returned %llx%s\r\n", (ULONGLONG)s, gModemStop ? " (driver stop)" : "");
     if (!gModemStop) {

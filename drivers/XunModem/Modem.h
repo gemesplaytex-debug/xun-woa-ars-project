@@ -75,7 +75,8 @@ VOID           HttReset(VOID);
 EFI_STATUS     ModemMapInit(VOID);                /* SMEM, APCS IPC, GICD */
 VOID          *MapPhys(UINT64 Pa, UINTN Size, BOOLEAN Wc); /* Wc: Normal NC, else Device */
 VOID           UnmapPhys(VOID *Va, UINTN Size);
-VOID           ModemIdle(BOOLEAN Busy);           /* 1 ms sleep when idle, short stall when busy */
+VOID           ModemIdle(BOOLEAN Busy);           /* adaptive wait when idle, short stall when busy */
+VOID           ModemWake(VOID);                   /* wake ModemThread immediately on TX / control */
 VOID           LogSetLazy(BOOLEAN Lazy);          /* lazy: buffer lines, flush from ModemIdle() */
 VOID           LogFlush(VOID);
 VOID           LogHardFlush(VOID);                /* + the disk cache (before risky hardware steps) */
@@ -123,4 +124,5 @@ BOOLEAN        AssocIsUp(VOID);
 CONST UINT8   *AssocBssid(VOID);
 BOOLEAN        AssocPtkInstalled(VOID);                       /* pairwise key is in the firmware */
 BOOLEAN        HttTxPoll(VOID);                               /* htt.c: drain the data TX queue */
+VOID           HttTxFlush(VOID);                              /* htt.c: clear in-flight TX on teardown */
 VOID           WlfwSetStep(CONST CHAR8 *S);

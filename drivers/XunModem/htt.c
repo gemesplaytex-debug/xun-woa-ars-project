@@ -25,7 +25,7 @@
 #define T2H_RX_IN_ORD_PADDR_IND 0x12
 #define T2H_TX_COMPL_IND        0x07
 
-#define RING_SIZE               256               /* power of 2, >= HTT_RX_RING_SIZE_MIN (128) */
+#define RING_SIZE               512               /* power of 2, >= HTT_RX_RING_SIZE_MIN (128) */
 #define BUF_SIZE                2048              /* HTT_RX_BUF_SIZE */
 #define MAX_PENDING_TX          (1024 + 32)       /* TARGET_TLV_NUM_MSDU_DESC */
 #define EXT_DESC_SIZE           72                /* sizeof (htt_msdu_ext_desc_64) */
@@ -208,8 +208,9 @@ VOID HttStart(VOID)
  * by HTT TX_COMPL_IND. Frames from Windows queue up here (any thread), the modem thread sends.
  */
 #define TX_SLOTS       64
-#define TXQ_SLOTS      256
+#define TXQ_SLOTS      512
 #define TX_SLOT_SIZE   2048
+#define TX_STUCK_MS    1500
 #define H2T_TX_FRM     1
 #define TXF0_MAC_HDR   0x01
 #define TXF0_NO_ENCRYPT 0x04
@@ -223,6 +224,7 @@ typedef struct { UINT16 Len; UINT8 Data[TX_SLOT_SIZE]; } TXQ_ENT;
 STATIC UINT8      *mTxPool;                       /* TX_SLOTS frames, DMA */
 STATIC UINT64      mTxPoolPa;
 STATIC UINT64      mTxBusy;                       /* msdu id bitmap */
+STATIC UINTN       mTxStamp[TX_SLOTS];            /* ModemMs() when each msdu id went in-flight */
 STATIC TXQ_ENT    *mTxq;                          /* Windows -> modem thread */
 STATIC UINT32      mTxqHead, mTxqTail;
 STATIC KSPIN_LOCK  mTxqLock;
@@ -296,6 +298,7 @@ STATIC BOOLEAN TxOne(CONST UINT8 *F, UINT32 Len)
     return FALSE;
   }
   mTxBusy |= 1ull << id;
+  mTxStamp[id] = ModemMs ();
   mTxSent++;
   if (mTxSent <= 6) {
     Out ("  t=%u.%03u htt tx: id %u len %u fc %02x%02x%a\r\n", T, id, Len, F[0], F[1],
@@ -325,9 +328,19 @@ BOOLEAN HttTxPoll(VOID)
     mTxDrop += mTxqTail - mTxqHead;
     mTxqHead = mTxqTail;
     KeReleaseSpinLock (&mTxqLock, irql);
+    mTxBusy = 0;
     return FALSE;
   }
-  for (n = 0; n < 32 && mState == 2 && mBank != NULL; n++) {
+  if (mTxBusy != 0) {                             /* reclaim any lost TX_COMPL_IND slot after 1.5 s */
+    UINTN now = ModemMs ();
+    UINT32 id;
+    for (id = 0; id < TX_SLOTS; id++) {
+      if ((mTxBusy & (1ull << id)) != 0 && now - mTxStamp[id] > TX_STUCK_MS) {
+        mTxBusy &= ~(1ull << id);
+      }
+    }
+  }
+  for (n = 0; n < 64 && mState == 2 && mBank != NULL; n++) {
     TXQ_ENT *e;
     KeAcquireSpinLock (&mTxqLock, &irql);
     e = mTxqHead != mTxqTail ? &mTxq[mTxqHead % TXQ_SLOTS] : NULL;
@@ -340,6 +353,17 @@ BOOLEAN HttTxPoll(VOID)
     KeReleaseSpinLock (&mTxqLock, irql);
   }
   return n > 0;
+}
+
+VOID HttTxFlush(VOID)
+{
+  if (mTxq != NULL) {
+    KIRQL irql;
+    KeAcquireSpinLock (&mTxqLock, &irql);
+    mTxqHead = mTxqTail;
+    KeReleaseSpinLock (&mTxqLock, irql);
+  }
+  mTxBusy = 0;
 }
 
 /* HTT TX_COMPL_IND: {type, flags (status in [2:0]), num_msdus, flags2, u16 msdu ids[]} */
@@ -372,21 +396,26 @@ STATIC VOID OnInOrd(CONST UINT8 *P, UINT32 Len)
   mInOrd++;
   for (i = 0; i < n && 8 + (i + 1) * 12 <= Len; i++, d += 12) {
     UINT64 pa = *(CONST UINT64 *)d;
-    UINT32 mlen = *(CONST UINT16 *)(d + 8);
+    UINT32 mlen = *(CONST UINT16 *)(d + 8), attn;
+    UINT8 *va;
     if (pa < mBufPa || pa >= mBufPa + (UINT64)RING_SIZE * BUF_SIZE || ((pa - mBufPa) % BUF_SIZE) != 0) {
       Out ("  htt: in-order ind with foreign paddr %lx\r\n", pa);
       continue;
     }
+    __dsb (15);
+    va = mBuf + (pa - mBufPa);
+    attn = *(volatile UINT32 *)(va + 4 * OFF_ATTENTION);
     mMsdus++;
     if (mLogged < 12) {                           /* 802.11 header from rx_hdr_status */
-      CONST UINT8 *h = mBuf + (pa - mBufPa) + 4 * OFF_HDR_STATUS;
+      CONST UINT8 *h = va + 4 * OFF_HDR_STATUS;
       mLogged++;
       Out ("  t=%u.%03u htt rx: msdu len %u fw_desc %02x tid %u, fc %02x%02x a3 %02x:%02x:%02x:**:**:**\r\n", T, mlen,
            d[10], P[1] & 0x1F, h[0], h[1], h[16], h[17], h[18]);
     }
 #ifdef XUN_WIFICX
-    if (AssocIsUp () && mlen <= BUF_SIZE - 4 * OFF_MSDU_PAYLOAD) {
-      WlanOnRxFrame (mBuf + (pa - mBufPa) + 4 * OFF_MSDU_PAYLOAD, mlen);   /* native wifi, after rx_desc_v2 */
+    /* Drop corrupted / undecrypted frames (TKIP_MIC_ERR 1<<28 | DECRYPT_ERR 1<<29 | FCS_ERR 1<<30) */
+    if (AssocIsUp () && (attn & 0x70000000u) == 0 && mlen <= BUF_SIZE - 4 * OFF_MSDU_PAYLOAD) {
+      WlanOnRxFrame (va + 4 * OFF_MSDU_PAYLOAD, mlen);   /* native wifi, after rx_desc_v2 */
       mRxUp++;
     }
 #endif
